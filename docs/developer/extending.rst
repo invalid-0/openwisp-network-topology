@@ -343,6 +343,10 @@ must match) inside your app, which contains the following:
 
     urlpatterns = get_api_urls(views)
 
+A custom views module only needs to define the callbacks it overrides.
+Callbacks which are not defined in it fall back to the corresponding views
+in ``openwisp_network_topology.api.views``.
+
 13. Extending Management Commands
 ---------------------------------
 

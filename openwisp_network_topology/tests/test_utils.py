@@ -3,14 +3,17 @@ import sys
 from contextlib import contextmanager
 from datetime import timedelta
 from io import StringIO
+from types import SimpleNamespace
 
 import responses
 import swapper
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils.timezone import now
 
 from .. import settings as app_settings
+from ..api import views as api_views
+from ..utils import get_api_urls
 from .utils import CreateGraphObjectsMixin, CreateOrgMixin, LoadMixin
 
 Organization = swapper.load_model("openwisp_users", "Organization")
@@ -297,3 +300,62 @@ class TestUtils(CreateGraphObjectsMixin, CreateOrgMixin, LoadMixin, TestCase):
         with redirect_stdout(output):
             call_command("save_snapshot")
         self.assertEqual(self.snapshot_model.objects.count(), 1)
+
+
+class TestGetApiUrls(SimpleTestCase):
+    view_names = (
+        "network_collection",
+        "network_graph",
+        "network_graph_history",
+        "receive_topology",
+        "node_list",
+        "node_detail",
+        "link_list",
+        "link_detail",
+    )
+    expected_paths = {
+        "network_collection": "network-topology/topology/",
+        "network_graph": "network-topology/topology/<uuid:pk>/",
+        "network_graph_history": "network-topology/topology/<uuid:pk>/history/",
+        "receive_topology": "network-topology/topology/<uuid:pk>/receive/",
+        "node_list": "network-topology/node/",
+        "node_detail": "network-topology/node/<uuid:pk>/",
+        "link_list": "network-topology/link/",
+        "link_detail": "network-topology/link/<uuid:pk>/",
+    }
+
+    def test_get_api_urls_supports_partial_view_overrides(self):
+        def custom_view(request):
+            return None
+
+        cases = (
+            (
+                "all views overridden",
+                SimpleNamespace(**dict.fromkeys(self.view_names, custom_view)),
+                set(self.view_names),
+            ),
+            (
+                "one view overridden",
+                SimpleNamespace(network_graph=custom_view),
+                {"network_graph"},
+            ),
+            ("no views overridden", SimpleNamespace(), set()),
+        )
+        for label, custom_views, overridden in cases:
+            patterns = get_api_urls(custom_views)
+            expected_callbacks = [
+                custom_view if name in overridden else getattr(api_views, name)
+                for name in self.view_names
+            ]
+            with self.subTest(case=label):
+                self.assertEqual(
+                    [pattern.name for pattern in patterns], list(self.view_names)
+                )
+                self.assertEqual(
+                    [str(pattern.pattern) for pattern in patterns],
+                    [self.expected_paths[name] for name in self.view_names],
+                )
+                self.assertEqual(
+                    [pattern.callback for pattern in patterns],
+                    expected_callbacks,
+                )
